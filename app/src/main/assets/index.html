@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>NoPop CalmSounds</title><style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;font-family:system-ui,Roboto,sans-serif;padding:calc(14px + env(safe-area-inset-top)) 16px 32px}
+.brand{font-size:12px;letter-spacing:2px;font-weight:700}.brand b{color:#ffd166}h1{margin:2px 0 4px;font-size:31px}.sub{opacity:.78;font-size:14px;margin-bottom:12px;line-height:1.45}
+.card{border-radius:18px;padding:16px;margin-bottom:14px;border:1px solid}h2{font-size:17px;margin:2px 0 10px}
+.btn{border:0;border-radius:12px;padding:14px 10px;font-size:16px;font-weight:700;min-height:54px;cursor:pointer}.btn:active{transform:scale(.98)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chip{border-radius:999px;padding:10px 15px;font-size:15px;min-height:48px;border:1px solid;background:transparent;color:inherit;cursor:pointer}
+.chip.on{background:#ffd166;color:#1a1405;border-color:#ffd166;font-weight:700}
+.hud{position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;font-size:11px;opacity:.55;background:rgba(0,0,0,.35);color:#fff;padding:4px 8px;border-radius:999px;pointer-events:none;z-index:5;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:40px;accent-color:#ffd166}label{font-size:13px;letter-spacing:.5px}
+.toggle{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid rgba(128,128,128,.25);font-size:16px;gap:12px}
+.toggle input{width:27px;height:27px;accent-color:#ffd166;flex:none}.small{font-size:13px;opacity:.75;line-height:1.5}
+.foot{text-align:center;opacity:.65;font-size:12px;margin-top:18px;line-height:1.6}
+
+body{background:#0b1d24;color:#e6f5f7}.card{background:#122c35;border-color:#1f4a57}.brand{color:#7fe3d4}.chip{border-color:#1f4a57}
+</style></head><body>
+<div class="hud" id="hud">stopped</div>
+<div class="brand">NOPOP <b>•</b> AD-FREE GAMES AND APPS</div>
+<h1>🌙 CalmSounds</h1><div class="sub">Rain, ocean, forest and soft noise — generated live on your phone. No recordings, no streaming, works offline.</div>
+<div class="card" style="text-align:center">
+<button class="btn" id="play" style="background:#ffd166;color:#1a1405;width:100%;font-size:20px;min-height:64px">▶ Play</button>
+<label style="display:block;text-align:left;margin-top:12px">Master volume</label>
+<input type="range" id="master" min="0" max="100" value="80">
+<div class="small" id="status">Pick a preset or mix your own below.</div></div>
+<div class="card"><h2>Presets</h2><div class="chips" id="presets"></div></div>
+<div class="card"><h2>Mixer</h2><div id="mixer"></div></div>
+<div class="card"><h2>Sleep timer</h2><div class="chips" id="timers"></div>
+<p class="small">Sound fades out gently when the timer ends. Your mix and timer choice are remembered on this device.</p></div>
+
+<div class="foot">NoPop — AD-FREE GAMES AND APPS<br>No ads. No popups. Just play.<br>By Maximozzilla · Works offline</div>
+<script>
+const CHANNELS=[["rain","🌧 Rain"],["ocean","🌊 Ocean"],["forest","🌲 Forest"],["wind","🍃 Wind"],["noise","◐ Soft noise"]];
+const PRESETS={"Rainy cabin":{rain:80,ocean:0,forest:10,wind:20,noise:0},"Seaside":{rain:0,ocean:85,forest:0,wind:25,noise:0},
+"Forest morning":{rain:10,ocean:0,forest:80,wind:30,noise:0},"Deep sleep":{rain:35,ocean:20,forest:0,wind:0,noise:55},
+"Focus":{rain:45,ocean:0,forest:0,wind:0,noise:35},"Quiet":{rain:0,ocean:0,forest:0,wind:0,noise:0}};
+function clampMix(m){const o={};CHANNELS.forEach(([k])=>o[k]=Math.max(0,Math.min(100,Math.round(+((m||{})[k])||0))));return o;}
+function fadeGain(elapsed,total){if(total<=0)return 1;const left=total-elapsed;if(left<=0)return 0;if(left>=20)return 1;return left/20;}
+function fmtLeft(s){s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
+globalThis.__test={CHANNELS,PRESETS,clampMix,fadeGain,fmtLeft};
+if(typeof document!=="undefined"){
+const $=id=>document.getElementById(id);
+let mix=clampMix(JSON.parse(localStorage.getItem("calm-mix")||"null")||PRESETS["Rainy cabin"]);
+let timerMin=+(localStorage.getItem("calm-timer")||0),ctx=null,master=null,nodes={},playing=false,startedAt=0,tick=null,chirpTimer=null;
+const sliders={};
+CHANNELS.forEach(([k,label])=>{const w=document.createElement("div");
+  w.innerHTML='<label></label><input type="range" min="0" max="100">';w.querySelector("label").textContent=label;
+  const s=w.querySelector("input");s.value=mix[k];sliders[k]=s;
+  s.oninput=()=>{mix[k]=+s.value;save();apply();};$("mixer").appendChild(w);});
+Object.keys(PRESETS).forEach(name=>{const b=document.createElement("button");b.className="chip";b.textContent=name;
+  b.onclick=()=>{mix=clampMix(PRESETS[name]);CHANNELS.forEach(([k])=>sliders[k].value=mix[k]);save();apply();
+    $("status").textContent=name+" preset"+(playing?" playing.":" — tap Play.");};$("presets").appendChild(b);});
+[0,5,15,30,60].forEach(m=>{const b=document.createElement("button");b.className="chip"+(m===timerMin?" on":"");
+  b.textContent=m?m+" min":"Off";b.onclick=()=>{timerMin=m;localStorage.setItem("calm-timer",m);
+    document.querySelectorAll("#timers .chip").forEach(x=>x.classList.remove("on"));b.classList.add("on");
+    if(playing)startedAt=Date.now();};$("timers").appendChild(b);});
+$("master").value=+(localStorage.getItem("calm-master")||80);
+$("master").oninput=()=>{localStorage.setItem("calm-master",$("master").value);apply();};
+function save(){localStorage.setItem("calm-mix",JSON.stringify(mix));}
+function noiseBuffer(type){const len=ctx.sampleRate*3,b=ctx.createBuffer(1,len,ctx.sampleRate),d=b.getChannelData(0);let last=0;
+  for(let i=0;i<len;i++){const w=Math.random()*2-1;
+    if(type==="pink"){last=(last+0.02*w)/1.02;d[i]=last*3.2;}else if(type==="brown"){last=(last+0.02*w)/1.02;d[i]=last*3.5;}else d[i]=w;}
+  return b;}
+function channel(kind){ // generated only: filtered noise + LFO / chirps
+  const src=ctx.createBufferSource();src.buffer=noiseBuffer(kind==="noise"?"pink":"white");src.loop=true;
+  const f=ctx.createBiquadFilter(),g=ctx.createGain();g.gain.value=0;
+  if(kind==="rain"){f.type="lowpass";f.frequency.value=1400;}
+  if(kind==="ocean"){f.type="lowpass";f.frequency.value=500;}
+  if(kind==="forest"){f.type="bandpass";f.frequency.value=900;f.Q.value=.6;}
+  if(kind==="wind"){f.type="bandpass";f.frequency.value=400;f.Q.value=1.2;}
+  if(kind==="noise"){f.type="lowpass";f.frequency.value=3000;}
+  src.connect(f);f.connect(g);g.connect(master);src.start();
+  if(kind==="ocean"||kind==="wind"){const lfo=ctx.createOscillator(),lg=ctx.createGain();
+    lfo.frequency.value=kind==="ocean"?0.08:0.05;lg.gain.value=kind==="ocean"?180:220;
+    lfo.connect(lg);lg.connect(f.frequency);lfo.start();}
+  return g;
+}
+function chirp(){if(!playing||mix.forest<5)return;
+  const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime,f=2200+Math.random()*1400;
+  o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*1.3,t+.12);
+  o.frequency.exponentialRampToValueAtTime(f*.9,t+.25);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.035*(mix.forest/100),t+.05);
+  g.gain.linearRampToValueAtTime(0,t+.3);o.connect(g);g.connect(master);o.start(t);o.stop(t+.35);}
+function apply(){if(!ctx)return;const mv=($("master").value/100)*0.9;
+  const fade=timerMin&&playing?fadeGain((Date.now()-startedAt)/1000,timerMin*60):1;
+  master.gain.setTargetAtTime(mv*fade,ctx.currentTime,.2);
+  CHANNELS.forEach(([k])=>{if(nodes[k])nodes[k].gain.setTargetAtTime(Math.pow(mix[k]/100,1.4)*0.55,ctx.currentTime,.25);});}
+async function toggle(){
+  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();master=ctx.createGain();master.connect(ctx.destination);
+    CHANNELS.forEach(([k])=>nodes[k]=channel(k));}
+  if(playing){playing=false;await ctx.suspend();clearInterval(tick);clearInterval(chirpTimer);
+    $("play").textContent="▶ Play";$("hud").textContent="stopped";$("status").textContent="Paused. Your mix is saved.";return;}
+  await ctx.resume();playing=true;startedAt=Date.now();apply();
+  $("play").textContent="⏸ Pause";$("status").textContent="Playing — generated live, no recordings.";
+  chirpTimer=setInterval(()=>{if(Math.random()<.6)chirp();},2800);
+  tick=setInterval(()=>{if(!timerMin){$("hud").textContent="playing";return;}
+    const left=timerMin*60-(Date.now()-startedAt)/1000;$("hud").textContent="sleep "+fmtLeft(left);apply();
+    if(left<=0)toggle();},1000);
+}
+$("play").onclick=toggle;
+}
+</script></body></html>
